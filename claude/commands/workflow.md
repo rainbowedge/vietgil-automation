@@ -43,7 +43,12 @@ H2 제목:
 ```
 
 이미지 자리표시자:
-```
+<!-- wp:paragraph {"backgroundColor":"pale-cyan-blue"} -->
+<p>📁 <strong>파일명:</strong> [filename.jpg]<br/>
+🔤 <strong>Alt Text:</strong> [Alt 텍스트]<br/>
+🎨 <strong>AI Prompt:</strong> [영문 프롬프트 전문]</p>
+<!-- /wp:paragraph -->
+
 <!-- wp:image -->
 <figure class="wp-block-image"><img src="" alt="[Alt Text]"/></figure>
 <!-- /wp:image -->
