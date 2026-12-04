@@ -1,0 +1,41 @@
+name: A 소재 자동완성 후보 수집
+
+on:
+  workflow_dispatch:
+    inputs:
+      topics:
+        description: "소재 (쉼표 또는 줄바꿈으로 구분, 최대 10개)"
+        required: true
+        type: string
+      dry_run:
+        description: "시트에 쓰지 않고 결과만 확인 (테스트용)"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests gspread
+
+      - name: Collect autocomplete expressions
+        env:
+          # 입력값은 env 로만 전달한다 (스크립트 주입 방지)
+          TOPICS: ${{ inputs.topics }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          KEYWORD_LOG_SHEET_ID: 1QmLA-WHNPeye9rz7l7SSC83Ygxmlm-nv1nJgmW7A-c8
+        run: python3 keyword_a.py
