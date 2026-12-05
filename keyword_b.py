@@ -171,10 +171,10 @@ def archive_files(svc, folder_id, used):
 
 
 def merge(items):
-    """같은 키워드는 검색량이 큰 쪽을 남긴다."""
+    """같은 키워드(띄어쓰기까지 같은 것)는 검색량이 큰 쪽을 남긴다."""
     best = {}
     for kw, vol, diff in items:
-        key = re.sub(r"\s+", "", kw).lower()
+        key = re.sub(r"\s+", " ", kw).strip().lower()  # 띄어쓰기가 다른 표현은 서로 다른 키워드로 둔다
         if key not in best or vol > best[key][1]:
             best[key] = (kw, vol, diff)
     return list(best.values())
