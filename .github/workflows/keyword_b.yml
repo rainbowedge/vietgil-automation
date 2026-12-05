@@ -1,0 +1,55 @@
+name: B 키워드 판정·경쟁조사 (CSV → 창고)
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "소재명 (예: 베트남 오토바이 면허)"
+        required: true
+        type: string
+      main_override:
+        description: "메인 키워드 직접 지정 (비우면 자동 판정)"
+        required: false
+        type: string
+      must_words:
+        description: "메인 후보가 포함해야 할 단어, 쉼표 구분 (비우면 소재명 기준)"
+        required: false
+        type: string
+      csv_hours:
+        description: "최근 몇 시간 안에 올린 CSV를 쓸지"
+        required: false
+        default: "24"
+        type: string
+      dry_run:
+        description: "시트에 쓰지 않고 판정만 확인"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  run-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 패키지 설치
+        run: pip install requests gspread google-api-python-client google-auth
+      - name: B 실행
+        env:
+          TOPIC: ${{ inputs.topic }}
+          MAIN_OVERRIDE: ${{ inputs.main_override }}
+          MUST_WORDS: ${{ inputs.must_words }}
+          CSV_HOURS: ${{ inputs.csv_hours }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          CSV_FOLDER_ID: 1V83GKldLaSWsJ7Anz35U3UHZiFl54CWg
+          WAREHOUSE_SHEET_ID: 1Ikp0cZC69u-Q3hgqvTR1pvQo40Fo3baMJhZjwxS06Rc
+          S5_LOG_SHEET_ID: 1K2qVg0U33Ggh8AH984F4sYCNwRy878SdGtOwNzumhSM
+        run: python3 keyword_b.py
