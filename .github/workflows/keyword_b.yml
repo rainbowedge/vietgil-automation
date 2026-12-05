@@ -16,9 +16,13 @@ on:
         required: false
         type: string
       csv_hours:
-        description: "최근 몇 시간 안에 올린 CSV를 쓸지"
+        description: "최근 몇 시간 안에 올린 CSV를 쓸지 (0이면 제한 없음)"
         required: false
         default: "24"
+        type: string
+      file_names:
+        description: "파일명에 이 글자가 든 CSV만 사용, 쉼표 구분 (비우면 전부)"
+        required: false
         type: string
       dry_run:
         description: "시트에 쓰지 않고 판정만 확인"
@@ -28,6 +32,11 @@ on:
 
 permissions:
   contents: read
+
+# 동시에 두 번 실행되어 같은 CSV를 두 번 읽는 일을 막는다(차례로 실행).
+concurrency:
+  group: keyword-b
+  cancel-in-progress: false
 
 jobs:
   run-b:
@@ -46,6 +55,7 @@ jobs:
           MAIN_OVERRIDE: ${{ inputs.main_override }}
           MUST_WORDS: ${{ inputs.must_words }}
           CSV_HOURS: ${{ inputs.csv_hours }}
+          FILE_NAMES: ${{ inputs.file_names }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}

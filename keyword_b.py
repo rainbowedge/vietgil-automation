@@ -4,7 +4,8 @@
 환경변수
   TOPIC                소재명 (예: 베트남 오토바이 면허)
   CSV_FOLDER_ID        CSV가 들어 있는 Drive 폴더 ID
-  CSV_HOURS            최근 N시간 안에 올린 CSV만 사용 (기본 24)
+  CSV_HOURS            최근 N시간 안에 올린 CSV만 사용 (기본 24, 0이면 제한 없음)
+  FILE_NAMES           (선택) 파일명에 이 글자가 들어간 CSV만 사용, 쉼표 구분
   CSV_DIR              (테스트용) 로컬 폴더. 지정하면 Drive 대신 사용
   MAIN_OVERRIDE        (선택) 메인 키워드를 직접 지정
   MUST_WORDS           (선택) 메인 후보가 포함해야 할 단어, 쉼표 구분
@@ -54,9 +55,22 @@ def to_int(v):
         return 0
 
 
+def decode(data):
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def parse_csv(text, source):
-    text = text.lstrip("﻿")
-    reader = csv.DictReader(io.StringIO(text))
+    text = text.lstrip("\ufeff")
+    first = text.split("\n", 1)[0]
+    delim = "\t" if first.count("\t") > first.count(",") else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delim)
     header = reader.fieldnames or []
     k, v, d = pick(header, KEY_COLS), pick(header, VOL_COLS), pick(header, DIFF_COLS)
     if not (k and v and d):
@@ -73,37 +87,87 @@ def load_local(csv_dir):
     items = []
     for name in sorted(os.listdir(csv_dir)):
         if name.lower().endswith(".csv"):
-            with open(os.path.join(csv_dir, name), encoding="utf-8-sig") as f:
-                items += parse_csv(f.read(), name)
+            with open(os.path.join(csv_dir, name), "rb") as f:
+                items += parse_csv(decode(f.read()), name)
             print(f"CSV 읽음: {name}")
-    return items
+    return items, [], []
 
 
 def drive_service(creds_info):
     from google.oauth2.service_account import Credentials
     from googleapiclient.discovery import build
     creds = Credentials.from_service_account_info(
-        creds_info, scopes=["https://www.googleapis.com/auth/drive.readonly"])
+        creds_info, scopes=["https://www.googleapis.com/auth/drive"])
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
-def load_drive(creds_info, folder_id, hours):
-    svc = drive_service(creds_info)
-    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    q = (f"'{folder_id}' in parents and trashed = false and modifiedTime > '{since}' "
-         "and (mimeType = 'text/csv' or name contains '.csv')")
-    res = svc.files().list(q=q, fields="files(id,name,modifiedTime)",
+GSHEET = "application/vnd.google-apps.spreadsheet"
+FOLDER = "application/vnd.google-apps.folder"
+
+
+def load_drive(svc, folder_id, hours, name_filters, topic, must_words):
+    """폴더 바로 아래 CSV만 읽는다(하위 폴더 제외). 반환: (items, used, notes)."""
+    q = f"'{folder_id}' in parents and trashed = false and mimeType != '{FOLDER}'"
+    if hours > 0:
+        since = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        q += f" and modifiedTime > '{since}'"
+    res = svc.files().list(q=q, fields="files(id,name,mimeType,modifiedTime,size)",
                            supportsAllDrives=True, includeItemsFromAllDrives=True,
-                           orderBy="modifiedTime").execute()
+                           orderBy="modifiedTime", pageSize=100).execute()
     files = res.get("files", [])
-    if not files:
-        raise RuntimeError(f"최근 {hours}시간 안에 올린 CSV가 폴더에 없음")
-    items = []
+    items, used, notes = [], [], []
     for f in files:
-        data = svc.files().get_media(fileId=f["id"], supportsAllDrives=True).execute()
-        items += parse_csv(data.decode("utf-8-sig"), f["name"])
-        print(f"CSV 읽음: {f['name']} ({f['modifiedTime']})")
-    return items
+        name = f["name"]
+        is_csv = f["mimeType"] == "text/csv" or name.lower().endswith(".csv") or f["mimeType"] == GSHEET
+        if not is_csv:
+            continue
+        if name_filters and not any(n in name for n in name_filters):
+            print(f"건너뜀(파일명 불일치): {name}")
+            continue
+        if f["mimeType"] == GSHEET:
+            data = svc.files().export_media(fileId=f["id"], mimeType="text/csv").execute()
+        else:
+            if f.get("size") == "0":
+                print(f"건너뜀(빈 파일, 업로드 중일 수 있음): {name}")
+                notes.append(f"빈 파일 건너뜀 {name}")
+                continue
+            data = svc.files().get_media(fileId=f["id"], supportsAllDrives=True).execute()
+        try:
+            rows = parse_csv(decode(data), name)
+        except ValueError as e:
+            print(f"건너뜀(형식 오류): {e}")
+            notes.append(f"형식 오류 건너뜀 {name}")
+            continue
+        rel = sum(1 for kw, _, _ in rows if relevant(kw, topic, must_words))
+        top = max(rows, key=lambda x: x[1])[0] if rows else ""
+        print(f"CSV 확인: {name} | 키워드 {len(rows)}개 | 소재 관련 {rel}개 | 검색량 최고 '{top}' | {f['modifiedTime']}")
+        if not rows or rel == 0:
+            print(f"  → 소재와 무관해 보여 건너뜀: {name}")
+            notes.append(f"무관 건너뜀 {name}")
+            continue
+        items += rows
+        used.append((f["id"], name, len(rows)))
+    if not used:
+        raise RuntimeError("사용할 CSV가 없음 (폴더에 없거나, 시간 범위·파일명·소재와 맞지 않음). "
+                           + ("; ".join(notes) if notes else ""))
+    return items, used, notes
+
+
+def archive_files(svc, folder_id, used):
+    """처리한 CSV만 '처리완료' 하위 폴더로 옮긴다. 실패해도 기록은 이미 끝난 상태."""
+    q = (f"'{folder_id}' in parents and trashed = false and mimeType = '{FOLDER}' "
+         "and name = '처리완료'")
+    r = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True,
+                         includeItemsFromAllDrives=True).execute().get("files", [])
+    if r:
+        dest = r[0]["id"]
+    else:
+        dest = svc.files().create(body={"name": "처리완료", "mimeType": FOLDER, "parents": [folder_id]},
+                                  fields="id", supportsAllDrives=True).execute()["id"]
+    for fid, name, _ in used:
+        svc.files().update(fileId=fid, addParents=dest, removeParents=folder_id,
+                           fields="id", supportsAllDrives=True).execute()
+        print(f"처리완료로 이동: {name}")
 
 
 def merge(items):
@@ -230,17 +294,22 @@ def main():
     override = os.environ.get("MAIN_OVERRIDE", "").strip()
     must_words = [w.strip() for w in os.environ.get("MUST_WORDS", "").split(",") if w.strip()]
     hours = int(os.environ.get("CSV_HOURS") or 24)
+    name_filters = [w.strip() for w in os.environ.get("FILE_NAMES", "").split(",") if w.strip()]
     creds_raw = os.environ.get("GOOGLE_CREDENTIALS", "")
     creds_info = json.loads(creds_raw) if creds_raw else None
 
     # 1) CSV
+    svc, folder = None, os.environ.get("CSV_FOLDER_ID", "")
     if os.environ.get("CSV_DIR"):
-        items = load_local(os.environ["CSV_DIR"])
+        items, used, notes = load_local(os.environ["CSV_DIR"])
     else:
-        folder = os.environ.get("CSV_FOLDER_ID", "")
         if not (folder and creds_info):
             sys.exit("CSV_FOLDER_ID 또는 GOOGLE_CREDENTIALS가 없음")
-        items = load_drive(creds_info, folder, hours)
+        svc = drive_service(creds_info)
+        items, used, notes = load_drive(svc, folder, hours, name_filters, topic, must_words)
+    csv_note = "사용 CSV: " + ", ".join(f"{n}({c})" for _, n, c in used) if used else ""
+    if notes:
+        csv_note += " / " + "; ".join(notes)
     items = merge(items)
     print(f"키워드 {len(items)}개")
 
@@ -254,6 +323,8 @@ def main():
     if main_kw is None:
         memo = ("메인 100 이상 / 서브 30 이상 / 난이도 40 이하 미달. 조회: "
                 + ", ".join(f"{x[0]} {x[1]}/{x[2]}" for x in allk))
+        if csv_note:
+            memo += " [" + csv_note + "]"
         row = [today, topic, None, "메인없음", "", "", "", "", "", "", recheck, "", "", memo]
         s5_rows, comp = [], ""
     else:
@@ -275,6 +346,8 @@ def main():
             memo = "서브 30 이상 없음. 조회: " + ", ".join(
                 f"{x[0]} {x[1]}/{x[2]}" for x in allk if x[0] != main_kw[0])
         memo += warn
+        if csv_note:
+            memo += " [" + csv_note + "]"
         row = [today, topic, None, "조사완료", main_kw[0], main_kw[1], main_kw[2],
                ", ".join(fmt(x) for x in subs), main_kw[0], comp, recheck, "", "", memo.strip()]
 
@@ -308,6 +381,11 @@ def main():
         print(f"S5 로그 {len(s5_rows)}행 기록")
     wh.append_rows([row], value_input_option="RAW")
     print("키워드-창고 기록:", row[2])
+    if svc and used:
+        try:
+            archive_files(svc, folder, used)
+        except Exception as e:  # 기록은 끝났으므로 실패해도 중단하지 않음
+            print(f"경고: CSV를 처리완료로 옮기지 못함 - 다음 실행 전에 폴더에서 직접 옮기세요 ({e})")
 
 
 if __name__ == "__main__":
