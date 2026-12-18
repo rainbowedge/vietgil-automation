@@ -482,6 +482,25 @@ def upload_post(filepath):
 
     raw_content = post.content
 
+    # ── 발행된 글 보호 (자동 실행 전용) ──
+    # 환경변수 VIETGIL_SKIP_IF_PUBLISHED=1 이면, 같은 슬러그의 글이 이미 "발행됨"일 때
+    # 이미지 생성·수정 없이 SKIPPED_PUBLISHED 한 줄만 출력하고 종료한다(종료코드 0).
+    # 사람이 직접 실행할 때(환경변수 없음)는 기존 동작 그대로.
+    if os.getenv("VIETGIL_SKIP_IF_PUBLISHED") == "1":
+        guard_slug = post.get("slug", path.stem)
+        rg = requests.get(
+            f"{WP_URL}/wp-json/wp/v2/posts",
+            params={"slug": guard_slug, "status": "any", "per_page": 1},
+            headers=auth_headers,
+        )
+        if rg.status_code != 200:
+            print(f"❌ 발행 여부를 확인하지 못해 중단합니다 (HTTP {rg.status_code})")
+            sys.exit(1)
+        found = rg.json()
+        if found and found[0].get("status") == "publish":
+            print("SKIPPED_PUBLISHED")
+            sys.exit(0)
+
     # ── 이미지 자동 생성/업로드 (신규) ──
     process_images(raw_content, auth_headers, headers)
 

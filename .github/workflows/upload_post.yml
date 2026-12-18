@@ -1,0 +1,48 @@
+name: 원고 업로드 (드라이브 대기함 → 워드프레스 초안)
+
+on:
+  schedule:
+    - cron: '40 23 * * *'   # 매일 06:40 (베트남 시간). 글쓰기 작업(06:00) 뒤
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "워드프레스에 올리지 않고 원고 형식만 확인"
+        required: false
+        default: false
+        type: boolean
+      only_file:
+        description: "파일명에 이 글자가 든 원고만 처리 (비우면 대기함 전체)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# 같은 원고를 두 번 올리지 않도록 차례로 실행한다.
+concurrency:
+  group: upload-post
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 패키지 설치
+        run: pip install requests python-frontmatter markdown python-dotenv pillow google-genai google-api-python-client google-auth
+      - name: 원고 업로드
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_USER: ${{ secrets.WP_USER }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PENDING_FOLDER_ID: 1T0O810K286X-OXk_PRwYCBCMj9H-uuGu
+          DONE_FOLDER_ID: 1q-WfAtPBniVugavQ7vxS2U8_wbXixal2
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          ONLY_FILE: ${{ inputs.only_file }}
+        run: python3 gh_upload_pending.py
