@@ -36,6 +36,8 @@ NEW_QUERY_MIN_IMPR = 2
 TITLE_MAX_POS = 20
 TITLE_MAX_PAGES = 50
 DATA_LAG_DAYS = 3
+# '비슷한 창고 소재' 판단에서 뺄 흔한 단어 (거의 모든 소재에 들어가 구분이 안 됨)
+COMMON_TOKENS = {"베트남", "여행", "vietnam", "travel"}
 
 TABS = {
     "키워드대조": ["실행일", "기간", "창고 실행ID", "소재", "구분", "창고 키워드", "우버 검색량",
@@ -174,7 +176,7 @@ def new_queries(rows90, matched_q, warehouse):
         impr, clicks, pos = agg(rs)
         if impr < NEW_QUERY_MIN_IMPR:
             continue
-        tokens = [norm(t) for t in q.split() if len(norm(t)) >= 2]
+        tokens = [norm(t) for t in q.split() if len(norm(t)) >= 2 and norm(t) not in COMMON_TOKENS]
         similar = sorted({w["topic"] for w in warehouse
                           if w["topic"] and any(t in norm(w["kw"]) or t in norm(w["topic"]) for t in tokens)})
         out.append({"q": q, "impr": impr, "clicks": clicks, "pos": pos,
