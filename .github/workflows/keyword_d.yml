@@ -1,0 +1,46 @@
+name: D GSC 실적 대조 (GSC → 키워드 창고)
+
+on:
+  schedule:
+    - cron: '17 0 * * 6'   # 매주 토요일 07:17 (베트남 시간). 일요일 주간점검 전
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "시트에 쓰지 않고 권한·개수만 확인"
+        required: false
+        default: true
+        type: boolean
+      title_min_impr:
+        description: "제목 점검 최소 90일 노출 수"
+        required: false
+        default: "5"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keyword-d
+  cancel-in-progress: false
+
+jobs:
+  run-d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 패키지 설치
+        run: pip install requests gspread google-api-python-client google-auth
+      - name: D 실행
+        env:
+          # 예약 실행에는 입력값이 없으므로 dry_run이 비어 실제 기록된다.
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          TITLE_MIN_IMPR: ${{ inputs.title_min_impr }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          GSC_SITE_URL: https://vietgil.com/
+          WAREHOUSE_SHEET_ID: 1Ikp0cZC69u-Q3hgqvTR1pvQo40Fo3baMJhZjwxS06Rc
+          RESULT_SHEET_ID: 1blivdYrEVg6PUcEEf2R6WChk0AyXa47VhynJ3c6cMRg
+        run: python3 gsc_feedback.py
