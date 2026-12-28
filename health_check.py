@@ -7,7 +7,7 @@ from email.mime.text import MIMEText
 # requests 없으면 자동 설치
 try:
     import requests
-import time
+    import time
 
 def get_with_retry(url):
     try:
@@ -15,6 +15,11 @@ def get_with_retry(url):
     except requests.exceptions.RequestException:
         time.sleep(30)
         return requests.get(url, timeout=10)
+import time
+
+def get_with_retry(url):
+    try:
+        get_with_retry(URL)
     import requests
 
 # gspread 없으면 자동 설치
