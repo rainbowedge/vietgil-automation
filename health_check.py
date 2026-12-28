@@ -7,9 +7,14 @@ from email.mime.text import MIMEText
 # requests 없으면 자동 설치
 try:
     import requests
-except ImportError:
-    print("requests 패키지를 설치합니다...")
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "requests"])
+import time
+
+def get_with_retry(url):
+    try:
+        return requests.get(url, timeout=10)
+    except requests.exceptions.RequestException:
+        time.sleep(30)
+        return requests.get(url, timeout=10)
     import requests
 
 # gspread 없으면 자동 설치
