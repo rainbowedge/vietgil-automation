@@ -117,7 +117,7 @@ def check():
     print(f"[{now}] vietgil.com 상태 확인")
 
     try:
-        res = requests.get(URL, timeout=10)
+        res = get_with_retry(URL)
         elapsed = round(res.elapsed.total_seconds(), 2)
 
         # ── 응답코드 이상 → 긴급
