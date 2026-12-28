@@ -1,25 +1,16 @@
 import sys
 import subprocess
 import os
+import time
 import smtplib
 from email.mime.text import MIMEText
 
 # requests 없으면 자동 설치
 try:
     import requests
-    import time
-
-def get_with_retry(url):
-    try:
-        return requests.get(url, timeout=10)
-    except requests.exceptions.RequestException:
-        time.sleep(30)
-        return requests.get(url, timeout=10)
-import time
-
-def get_with_retry(url):
-    try:
-        get_with_retry(URL)
+except ImportError:
+    print("requests 패키지를 설치합니다...")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "requests"])
     import requests
 
 # gspread 없으면 자동 설치
@@ -38,6 +29,17 @@ ENV_PATH = Path.home() / ".vietgil.env"
 
 WARN_THRESHOLD = 3     # 경고: 응답시간 3초 이상
 CRITICAL_THRESHOLD = 5  # 긴급: 응답시간 5초 이상
+RETRY_WAIT = 30         # 접속 실패 시 다시 확인하기까지 기다리는 초
+
+
+def get_with_retry(url):
+    """접속이 실패하면 RETRY_WAIT초 뒤 한 번 더 시도. 두 번 다 실패하면 오류를 그대로 넘김"""
+    try:
+        return requests.get(url, timeout=10)
+    except requests.exceptions.RequestException as e:
+        print(f"  ↻ 1차 접속 실패({type(e).__name__}), {RETRY_WAIT}초 뒤 다시 확인합니다")
+        time.sleep(RETRY_WAIT)
+        return requests.get(url, timeout=10)
 
 
 def load_env():
