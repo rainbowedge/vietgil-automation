@@ -18,7 +18,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt google-api-python-client
+        run: pip install -r requirements.txt
 
       - name: Write Google credentials to temp file
         run: echo '${{ secrets.GOOGLE_CREDENTIALS }}' > /tmp/google_credentials.json
@@ -31,12 +31,3 @@ jobs:
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: python3 health_check.py
-
-      - name: Run GSC rank check
-        if: ${{ !cancelled() }}  # 상태 확인이 실패해도 순위 확인은 실행
-        env:
-          SHEETS_ID: ${{ secrets.SHEETS_ID }}
-          GOOGLE_CREDENTIALS_PATH: /tmp/google_credentials.json
-          GSC_SITE_URL: ${{ secrets.GSC_SITE_URL }}
-        run: python3 gsc_rank.py
-

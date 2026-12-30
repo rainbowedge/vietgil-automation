@@ -353,10 +353,11 @@ async function update() {
     const gscAll = await fetchSheet('구글순위');
     document.getElementById('cnt-gsc').textContent = `총 ${gscAll.length}건`;
 
-    // 키워드별 최신 1건
-    const kwMap = {};
-    gscAll.forEach(r => { if (r['키워드']) kwMap[r['키워드']] = r; });
-    const gscRows = Object.values(kwMap);
+    // 가장 최근 실행분만 표시 (한 번의 실행은 체크시간이 같음)
+    const lastRun = gscAll.length ? String(gscAll[gscAll.length - 1]['체크시간']) : '';
+    const gscRows = gscAll.filter(r => r['키워드'] && String(r['체크시간']) === lastRun);
+    // 검색어는 외부 입력이므로 HTML 이스케이프
+    const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
     document.getElementById('tbl-gsc').innerHTML = gscRows.length
       ? `<table>
@@ -367,7 +368,7 @@ async function update() {
             const pc  = isNaN(pf) ? 'var(--muted)' : pf <= 10 ? 'var(--green)' : pf <= 30 ? 'var(--yellow)' : '#ff8844';
             const ctr = r['CTR(%)'];
             return `<tr>
-              <td>${r['키워드'] || '-'}</td>
+              <td>${esc(r['키워드'])}</td>
               <td style="color:${pc};font-weight:700">${pos != null && pos !== '-' ? pos + '위' : '-'}</td>
               <td style="color:#7ddfbe">${num(r['클릭수'])}</td>
               <td style="color:#7ddfbe">${num(r['노출수'])}</td>
@@ -378,7 +379,7 @@ async function update() {
       : '<div class="empty">데이터 없음</div>';
 
     const refTime = gscRows[0] ? fmt(gscRows[0]['체크시간']) : '--';
-    document.getElementById('gsc-foot').textContent = `기준: ${refTime}  ·  최근 7일 평균`;
+    document.getElementById('gsc-foot').textContent = `기준: ${refTime}  ·  최근 28일 평균`;
 
     document.getElementById('last-upd').textContent =
       `last updated: ${new Date().toLocaleTimeString('ko-KR')}`;

@@ -1,0 +1,34 @@
+name: GSC 검색 순위 기록
+
+on:
+  schedule:
+    - cron: '23 1 * * *'   # 매일 08:23 (베트남 시간)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gsc-rank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Write Google credentials to temp file
+        run: echo '${{ secrets.GOOGLE_CREDENTIALS }}' > /tmp/google_credentials.json
+
+      - name: Run GSC rank check
+        env:
+          SHEETS_ID: ${{ secrets.SHEETS_ID }}
+          GOOGLE_CREDENTIALS_PATH: /tmp/google_credentials.json
+          GSC_SITE_URL: ${{ secrets.GSC_SITE_URL }}
+        run: python3 gsc_rank.py
