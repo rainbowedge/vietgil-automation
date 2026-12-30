@@ -1,45 +1,38 @@
 import sys
-import subprocess
 import os
 import time
 import smtplib
-from email.mime.text import MIMEText
-
-# requests 없으면 자동 설치
-try:
-    import requests
-except ImportError:
-    print("requests 패키지를 설치합니다...")
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "requests"])
-    import requests
-
-# gspread 없으면 자동 설치
-try:
-    import gspread
-except ImportError:
-    print("gspread 패키지를 설치합니다...")
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "gspread"])
-    import gspread
-
 from datetime import datetime
+from email.mime.text import MIMEText
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import gspread
+import requests
 
 URL = "https://vietgil.com"
 ENV_PATH = Path.home() / ".vietgil.env"
 
 WARN_THRESHOLD = 3     # 경고: 응답시간 3초 이상
 CRITICAL_THRESHOLD = 5  # 긴급: 응답시간 5초 이상
-RETRY_WAIT = 30         # 접속 실패 시 다시 확인하기까지 기다리는 초
+RETRY_WAIT = 30         # 접속 실패·서버 오류 시 다시 확인하기까지 기다리는 초
+SMTP_TIMEOUT = 20       # 메일 서버 응답을 기다리는 최대 초
+TIMEZONE = ZoneInfo("Asia/Ho_Chi_Minh")  # 체크시간 표기 기준 (베트남 시간)
 
 
 def get_with_retry(url):
-    """접속이 실패하면 RETRY_WAIT초 뒤 한 번 더 시도. 두 번 다 실패하면 오류를 그대로 넘김"""
+    """접속 실패나 5xx 응답이면 RETRY_WAIT초 뒤 한 번 더 시도. 2차 결과(응답 또는 오류)를 그대로 넘김"""
     try:
-        return requests.get(url, timeout=10)
+        res = requests.get(url, timeout=10)
+        if res.status_code < 500:
+            return res
+        reason = f"응답코드 {res.status_code}"
     except requests.exceptions.RequestException as e:
-        print(f"  ↻ 1차 접속 실패({type(e).__name__}), {RETRY_WAIT}초 뒤 다시 확인합니다")
-        time.sleep(RETRY_WAIT)
-        return requests.get(url, timeout=10)
+        reason = type(e).__name__
+
+    print(f"  ↻ 1차 확인 실패({reason}), {RETRY_WAIT}초 뒤 다시 확인합니다")
+    time.sleep(RETRY_WAIT)
+    return requests.get(url, timeout=10)
 
 
 def load_env():
@@ -85,14 +78,14 @@ def log_to_sheets(timestamp, status, code, elapsed):
 
 
 def send_alert_email(subject, body):
-    """이메일 알림 발송 (Gmail SMTP)"""
+    """이메일 알림 발송 (Gmail SMTP). 보냈으면 True, 못 보냈으면 False"""
     email_from = os.environ.get("ALERT_EMAIL_FROM")
     email_to = os.environ.get("ALERT_EMAIL_TO")
     email_pw = os.environ.get("GMAIL_APP_PASSWORD")
 
     if not all([email_from, email_to, email_pw]):
         print("  ⚠ 이메일 알림 설정 누락 (ALERT_EMAIL_FROM / ALERT_EMAIL_TO / GMAIL_APP_PASSWORD)")
-        return
+        return False
 
     try:
         msg = MIMEText(body, "plain", "utf-8")
@@ -100,12 +93,14 @@ def send_alert_email(subject, body):
         msg["From"] = email_from
         msg["To"] = email_to
 
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=SMTP_TIMEOUT) as smtp:
             smtp.login(email_from, email_pw)
             smtp.send_message(msg)
         print("  📧 알림 이메일 발송됨")
+        return True
     except Exception as e:
         print(f"  ⚠ 이메일 발송 실패: {e}")
+        return False
 
 
 def build_body(now, status, code, elapsed):
@@ -118,10 +113,14 @@ def build_body(now, status, code, elapsed):
 
 
 def check():
+    """사이트를 확인. 장애이거나 알림 메일을 못 보냈으면 False"""
     load_env()
 
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now = datetime.now(TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
     print(f"[{now}] vietgil.com 상태 확인")
+
+    healthy = True
+    email_ok = True
 
     try:
         res = get_with_retry(URL)
@@ -130,25 +129,27 @@ def check():
         # ── 응답코드 이상 → 긴급
         if res.status_code != 200:
             status = "오류"
+            healthy = False
             print(f"❌ 오류 | 응답코드: {res.status_code} | 응답시간: {elapsed:.2f}초")
-            send_alert_email(
+            email_ok = send_alert_email(
                 "[Vietgil 🚨 긴급] vietgil.com 이상 감지",
                 build_body(now, status, res.status_code, elapsed),
             )
 
         # ── 응답코드 200, 응답시간 기준 분기
-        elif elapsed > CRITICAL_THRESHOLD:
+        elif elapsed >= CRITICAL_THRESHOLD:
             status = "느림(긴급)"
-            print(f"🚨 긴급 | 응답코드: {res.status_code} | 응답시간: {elapsed:.2f}초 (>{CRITICAL_THRESHOLD}초)")
-            send_alert_email(
+            healthy = False
+            print(f"🚨 긴급 | 응답코드: {res.status_code} | 응답시간: {elapsed:.2f}초 (≥{CRITICAL_THRESHOLD}초)")
+            email_ok = send_alert_email(
                 "[Vietgil 🚨 긴급] vietgil.com 이상 감지",
                 build_body(now, status, res.status_code, elapsed),
             )
 
         elif elapsed >= WARN_THRESHOLD:
             status = "느림(경고)"
-            print(f"⚠️  경고 | 응답코드: {res.status_code} | 응답시간: {elapsed:.2f}초 (>{WARN_THRESHOLD}초)")
-            send_alert_email(
+            print(f"⚠️  경고 | 응답코드: {res.status_code} | 응답시간: {elapsed:.2f}초 (≥{WARN_THRESHOLD}초)")
+            email_ok = send_alert_email(
                 "[Vietgil ⚠️ 경고] vietgil.com 응답 느림",
                 build_body(now, status, res.status_code, elapsed),
             )
@@ -160,29 +161,34 @@ def check():
         log_to_sheets(now, status, res.status_code, elapsed)
 
     except requests.exceptions.ConnectionError:
+        healthy = False
         print("❌ 긴급 | 연결 실패 (사이트에 접근할 수 없습니다)")
         log_to_sheets(now, "연결실패", "-", "-")
-        send_alert_email(
+        email_ok = send_alert_email(
             "[Vietgil 🚨 긴급] vietgil.com 이상 감지",
             build_body(now, "연결실패", "-", "-"),
         )
 
     except requests.exceptions.Timeout:
+        healthy = False
         print("❌ 긴급 | 타임아웃 (10초 초과)")
         log_to_sheets(now, "타임아웃", "-", "-")
-        send_alert_email(
+        email_ok = send_alert_email(
             "[Vietgil 🚨 긴급] vietgil.com 이상 감지",
             build_body(now, "타임아웃 (10초 초과)", "-", "-"),
         )
 
     except requests.exceptions.RequestException as e:
+        healthy = False
         print(f"❌ 긴급 | {e}")
         log_to_sheets(now, "오류", "-", "-")
-        send_alert_email(
+        email_ok = send_alert_email(
             "[Vietgil 🚨 긴급] vietgil.com 이상 감지",
             build_body(now, f"오류: {e}", "-", "-"),
         )
 
+    return healthy and email_ok
+
 
 if __name__ == "__main__":
-    check()
+    sys.exit(0 if check() else 1)

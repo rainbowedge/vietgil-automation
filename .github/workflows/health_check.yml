@@ -3,7 +3,6 @@ name: vietgil.com Health Check
 on:
   schedule:
     - cron: '0 */6 * * *'   # 6시간마다
-    - cron: '0 0 * * 1'     # 매주 월요일 09:00 KST (UTC 00:00)
   workflow_dispatch:
 
 jobs:
@@ -19,7 +18,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt gspread google-api-python-client
+        run: pip install -r requirements.txt google-api-python-client
 
       - name: Write Google credentials to temp file
         run: echo '${{ secrets.GOOGLE_CREDENTIALS }}' > /tmp/google_credentials.json
@@ -34,6 +33,7 @@ jobs:
         run: python3 health_check.py
 
       - name: Run GSC rank check
+        if: ${{ !cancelled() }}  # 상태 확인이 실패해도 순위 확인은 실행
         env:
           SHEETS_ID: ${{ secrets.SHEETS_ID }}
           GOOGLE_CREDENTIALS_PATH: /tmp/google_credentials.json
