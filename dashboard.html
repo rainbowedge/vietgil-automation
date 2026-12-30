@@ -361,7 +361,7 @@ async function update() {
 
     document.getElementById('tbl-gsc').innerHTML = gscRows.length
       ? `<table>
-          <thead><tr><th>키워드</th><th>평균순위</th><th>클릭</th><th>노출</th><th>CTR</th></tr></thead>
+          <thead><tr><th>키워드</th><th>노출</th><th>평균순위</th><th>클릭</th><th>CTR</th></tr></thead>
           <tbody>${gscRows.map(r => {
             const pos = r['평균순위'];
             const pf  = parseFloat(pos);
@@ -369,9 +369,9 @@ async function update() {
             const ctr = r['CTR(%)'];
             return `<tr>
               <td>${esc(r['키워드'])}</td>
+              <td style="color:#7ddfbe">${num(r['노출수'])}</td>
               <td style="color:${pc};font-weight:700">${pos != null && pos !== '-' ? pos + '위' : '-'}</td>
               <td style="color:#7ddfbe">${num(r['클릭수'])}</td>
-              <td style="color:#7ddfbe">${num(r['노출수'])}</td>
               <td style="color:var(--muted)">${ctr != null ? ctr + '%' : '-'}</td>
             </tr>`;
           }).join('')}</tbody>
